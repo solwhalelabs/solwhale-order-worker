@@ -65,24 +65,17 @@ test("USDC order: locked amount, server reference and memo, email only in the in
   assert.equal(b.body, canonical({ ...b.fields, payer: null, quote_usd: null, quote_expires_at: null }));
 });
 
-test("SOL order: on-chain quote, 15-minute validity, cap", async () => {
+test("SOL orders are refused until checkout in SOL is available again", async () => {
   const d = deps({ fetch: priceFetch(200) });
   const { res, j } = await call(post("/order", { product: "token_report", currency: "SOL", target: WALLET, email: BUYER }), env(), d);
-  assert.equal(res.status, 200);
-  assert.equal(j.amount, "0.015"); assert.equal(j.amount_atomic, "15000000");
-  assert.equal(j.spl_token, null);
-  assert.equal(j.quote.sol_usd, "200.000000");
-  assert.equal(j.expires_at - j.created_at, 900);
-  assert.ok(!j.solana_pay_url.includes("spl-token"));
-  assert.equal(d.fetch.calls[0].url, "https://solana-rpc.publicnode.com");
-  const b = blockOf(d.sent[0].raw);
-  assert.equal(b.fields.quote_expires_at, String(j.expires_at));
-  // Price too low for the cap -> refuse SOL, offer USDC
-  const low = await call(post("/order", { product: "alerts_30d", currency: "SOL", email: BUYER }), env(), deps({ fetch: priceFetch(10) }));
-  assert.equal(low.res.status, 503); assert.equal(low.j.error, "price");
-  const down = await call(post("/order", { product: "alerts_30d", currency: "SOL", email: BUYER }), env(),
-    deps({ fetch: async () => new Response("no", { status: 500 }) }));
-  assert.equal(down.res.status, 503);
+  assert.equal(res.status, 400);
+  assert.equal(j.error, "currency");
+  assert.match(j.message, /Pay in USDC/);
+  assert.equal(d.sent.length, 0);
+  assert.equal(d.fetch ? d.fetch.calls.length : 0, 0);
+  const usdc = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
+  assert.equal(usdc.res.status, 200);
+  assert.equal(usdc.j.currency, "USDC");
 });
 
 test("validation: product, currency, target, email, chain", async () => {

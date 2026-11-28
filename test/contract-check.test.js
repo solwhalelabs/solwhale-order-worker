@@ -84,11 +84,15 @@ test("Quick: locked 49 USDC order, 24h session, private details only in the inta
   assert.equal(b.obj.repo_or_address, "https://github.com/example/vault");
 });
 
-test("Standard in SOL: 15-minute quote inside a 24h session", async () => {
+test("Contract Check in SOL is refused; USDC still works", async () => {
   const d = deps({ fetch: priceFetch(200) });
   const { res, j } = await call(post("/contract-check", { ...base(), tier: "standard", currency: "SOL" }), env(), d);
-  assert.equal(res.status, 200);
-  assert.equal(j.amount, "0.745"); assert.equal(j.quote.expires_at - j.created_at, 900); assert.equal(j.expires_at - j.created_at, 86400);
+  assert.equal(res.status, 400);
+  assert.equal(j.error, "currency");
+  assert.match(j.message, /Pay in USDC/);
+  const usdc = await call(post("/contract-check", { ...base(), tier: "standard", currency: "USDC" }));
+  assert.equal(usdc.res.status, 200);
+  assert.equal(usdc.j.currency, "USDC");
 });
 
 test("Custom: request only (state submitted), no payment details", async () => {
@@ -141,14 +145,12 @@ test("Custom quote acceptance: signed code maps to a fixed amount", async () => 
   assert.equal(r.res.status, 400); assert.equal(r.j.error, "accept_disclaimer");
 });
 
-test("SOL re-quote keeps the order ID and needs the requote token", async () => {
-  const first = await call(post("/contract-check", { ...base(), currency: "SOL" }), env(), deps({ fetch: priceFetch(200) }));
+test("SOL re-quote is refused while SOL checkout is off", async () => {
+  const first = await call(post("/contract-check", { ...base(), currency: "USDC" }));
+  assert.equal(first.res.status, 200);
   const body = { order_id: first.j.order_id, product: "cc_quick", usdc: "49.00", requote_token: first.j.requote_token };
   const r = await call(post("/order/requote", body), env(), deps({ fetch: priceFetch(250) }));
-  assert.equal(r.res.status, 200); assert.equal(r.j.order_id, first.j.order_id); assert.notEqual(r.j.reference, first.j.reference);
-  assert.equal(r.j.amount, "0.196");
-  for (const bad of [{ ...body, usdc: "1.00" }, { ...body, requote_token: "0".repeat(32) }, { ...body, product: "cc_standard" }]) {
-    const x = await call(post("/order/requote", bad), env(), deps({ fetch: priceFetch(250) }));
-    assert.ok(x.res.status === 400 || x.res.status === 403, JSON.stringify(bad));
-  }
+  assert.equal(r.res.status, 400);
+  assert.equal(r.j.error, "currency");
+  assert.match(r.j.message, /Pay in USDC/);
 });

@@ -142,9 +142,16 @@ async function readJson(request) {
 // ---- the order itself ----
 // Generic Solana payment for a locked USDC price. sessionSeconds: how long the order stays payable;
 // a SOL quote inside it is valid for QUOTE_TTL_SECONDS.
+const SOL_UNAVAILABLE = "Pay in USDC. SOL checkout is not available right now.";
+function requireUsdc(currency) {
+  if (currency === "USDC") return;
+  if (currency === "SOL") throw new HttpError(400, "currency", SOL_UNAVAILABLE);
+  throw new HttpError(400, "currency", "Pay in USDC.");
+}
+
 export async function solanaPayment(p, env, deps) {
   const { productId, productName, usdc, currency, target, email } = p;
-  if (currency !== "USDC" && currency !== "SOL") throw new HttpError(400, "currency", "Pay with USDC or SOL.");
+  requireUsdc(currency);
   const nowS = Math.floor(deps.now() / 1000);
   const usdcAtomic = toAtomic(usdc, USDC_DECIMALS);
   let amountAtomic, decimals, splToken = null, quoteUsd = null, quoteExpires = null;
@@ -187,7 +194,7 @@ export async function buildSolanaOrder(body, env, deps) {
     throw new HttpError(400, "product", "Choose a product from the list.");
   if (product.online === false)
     throw new HttpError(400, "product", "This product is not available to order online yet.");
-  if (body.currency !== "USDC" && body.currency !== "SOL") throw new HttpError(400, "currency", "Pay with USDC or SOL.");
+  requireUsdc(body.currency);
   let target = null;
   if (product.target) {
     target = typeof body.target === "string" ? body.target.trim() : "";
@@ -390,19 +397,8 @@ export async function handle(request, env, deps) {
     }
 
     if (url.pathname === "/order/requote") {
-      const id = body.order_id;
-      if (typeof id !== "string" || !ORDER_ID_RE.test(id)) throw new HttpError(400, "order_id", "Invalid order ID.");
-      const prod = PRODUCTS[body.product] && Object.prototype.hasOwnProperty.call(PRODUCTS, body.product)
-        ? { id: body.product, ...PRODUCTS[body.product], cc: false }
-        : Object.values(CC_TIERS).filter((t) => t.product === body.product).map((t) => ({ id: t.product, ...t, cc: true }))[0];
-      if (!prod || typeof body.usdc !== "string") throw new HttpError(400, "product", "Invalid request.");
-      if (!prod.quoted && body.usdc !== prod.usdc) throw new HttpError(400, "product", "Invalid request.");
-      if (typeof body.requote_token !== "string" || body.requote_token !== (await requoteToken(env, id, prod.id, body.usdc)))
-        throw new HttpError(403, "requote_token", "Invalid request.");
-      const o = await solanaPayment({ productId: prod.id, productName: prod.name, usdc: body.usdc, currency: "SOL", target: null,
-        email: null, orderId: id, sessionSeconds: prod.cc ? CC_SESSION_SECONDS : 0, maxLamports: prod.cc ? CC_MAX_SOL_LAMPORTS : 0 }, env, deps);
-      await sendOrderMail(env, deps, o.fields, null, "New SOL quote for an existing order (same order ID, new reference). The previous quote is replaced.");
-      return json(200, await withTokens(env, o.public, prod.id, body.usdc), ch);
+      // Re-quote was SOL-only. It stays off until SOL checkout returns.
+      throw new HttpError(400, "currency", SOL_UNAVAILABLE);
     }
 
     // POST /order/tx

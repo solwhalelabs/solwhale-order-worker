@@ -17,8 +17,9 @@ is on (MX `route1/2/3.mx.cloudflare.net`, SPF includes `_spf.mx.cloudflare.net`)
 ## 2. Put the address in `wrangler.toml`
 
 Replace both `REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS` values (`INTAKE_TO` and
-`send_email.destination_address`) with that same verified address. Free plan: Workers can only
-send to verified destination addresses, which is all this Worker needs.
+`send_email.destination_address`) with that same verified address. It must be the bot inbox the
+Team Manager gives you, never a personal email address. Free plan: Workers
+can only send to verified destination addresses, which is all this Worker needs.
 
 ## 3. Install and log in (on your own computer)
 

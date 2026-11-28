@@ -78,9 +78,9 @@ test("SOL order: on-chain quote, 15-minute validity, cap", async () => {
   const b = blockOf(d.sent[0].raw);
   assert.equal(b.fields.quote_expires_at, String(j.expires_at));
   // Price too low for the cap -> refuse SOL, offer USDC
-  const low = await call(post("/order", { product: "bundle_5", currency: "SOL", email: BUYER }), env(), deps({ fetch: priceFetch(10) }));
+  const low = await call(post("/order", { product: "alerts_30d", currency: "SOL", email: BUYER }), env(), deps({ fetch: priceFetch(10) }));
   assert.equal(low.res.status, 503); assert.equal(low.j.error, "price");
-  const down = await call(post("/order", { product: "bundle_5", currency: "SOL", email: BUYER }), env(),
+  const down = await call(post("/order", { product: "alerts_30d", currency: "SOL", email: BUYER }), env(),
     deps({ fetch: async () => new Response("no", { status: 500 }) }));
   assert.equal(down.res.status, 503);
 });
@@ -88,16 +88,17 @@ test("SOL order: on-chain quote, 15-minute validity, cap", async () => {
 test("validation: product, currency, target, email, chain", async () => {
   const cases = [
     [{ product: "free_report", currency: "USDC", email: BUYER }, "product"],
+    [{ product: "bundle_5", currency: "USDC", email: BUYER }, "product"],
     [{ product: "__proto__", currency: "USDC", email: BUYER }, "product"],
-    [{ product: "bundle_5", currency: "BTC", email: BUYER }, "currency"],
+    [{ product: "alerts_30d", currency: "BTC", email: BUYER }, "currency"],
     [{ product: "wallet_report", currency: "USDC", email: BUYER }, "target"],
     [{ product: "wallet_report", currency: "USDC", target: "0OIl" + WALLET.slice(4), email: BUYER }, "target"],
     [{ product: "wallet_report", currency: "USDC", target: WALLET.slice(0, 30), email: BUYER }, "target"],
     [{ product: "wallet_report", currency: "USDC", target: SALES_SOL, email: BUYER }, "target"],
-    [{ product: "bundle_5", currency: "USDC", email: "not-an-email" }, "email"],
-    [{ product: "bundle_5", currency: "USDC", email: "a@b.c\r\nBcc: x@y.z" }, "email"],
-    [{ product: "bundle_5", currency: "USDC", email: "x".repeat(60) + "@example.com" }, "email"],
-    [{ product: "bundle_5", currency: "USDC", email: BUYER, chain: "bitcoin" }, "chain"],
+    [{ product: "alerts_30d", currency: "USDC", email: "not-an-email" }, "email"],
+    [{ product: "alerts_30d", currency: "USDC", email: "a@b.c\r\nBcc: x@y.z" }, "email"],
+    [{ product: "alerts_30d", currency: "USDC", email: "x".repeat(60) + "@example.com" }, "email"],
+    [{ product: "alerts_30d", currency: "USDC", email: BUYER, chain: "bitcoin" }, "chain"],
   ];
   for (const [body, code] of cases) {
     _resetMemoryLimiter();
@@ -111,9 +112,17 @@ test("validation: product, currency, target, email, chain", async () => {
   assert.equal(ok.j.amount, "9");
 });
 
+test("bundle_5 is not offered online", async () => {
+  const { res, j, d } = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }));
+  assert.equal(res.status, 400);
+  assert.equal(j.error, "product");
+  assert.match(j.message || "", /not available to order online/i);
+  assert.equal(d.sent.length, 0);
+});
+
 test("CORS and origin: only https://solwhalelabs.com", async () => {
   for (const origin of [null, "https://evil.example", "http://solwhalelabs.com", "https://solwhalelabs.github.io"]) {
-    const { res, j } = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }, { origin }));
+    const { res, j } = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }, { origin }));
     assert.equal(res.status, 403); assert.equal(j.error, "origin");
     assert.equal(res.headers.get("access-control-allow-origin"), null);
   }
@@ -129,13 +138,13 @@ test("CORS and origin: only https://solwhalelabs.com", async () => {
 });
 
 test("not configured without a signing key; bad content type; honeypot; size", async () => {
-  let r = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }), env({ ORDER_SIGNING_JWK: "" }));
+  let r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), env({ ORDER_SIGNING_JWK: "" }));
   assert.equal(r.res.status, 503);
   r = await call(post("/order", "product=bundle_5", { ct: "application/x-www-form-urlencoded" }));
   assert.equal(r.res.status, 415);
-  r = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER, website: "http://spam" }));
+  r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, website: "http://spam" }));
   assert.equal(r.res.status, 400); assert.equal(r.d.sent.length, 0);
-  r = await call(post("/order", JSON.stringify({ product: "bundle_5", pad: "x".repeat(20000) })));
+  r = await call(post("/order", JSON.stringify({ product: "alerts_30d", pad: "x".repeat(20000) })));
   assert.equal(r.res.status, 413);
   r = await call(post("/order", "[1,2]"));
   assert.equal(r.res.status, 400);
@@ -143,19 +152,19 @@ test("not configured without a signing key; bad content type; honeypot; size", a
 
 test("intake failure returns 502 and no order", async () => {
   const d = deps({ sendIntake: async () => { throw new Error("binding down"); } });
-  const { res, j } = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }), env(), d);
+  const { res, j } = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), env(), d);
   assert.equal(res.status, 502); assert.equal(j.order_id, undefined);
 });
 
 test("rate limiting: fallback per IP, and the Workers binding when bound", async () => {
   const e = env({ FALLBACK_RATE_MAX: "3" });
   const d = deps();
-  for (let i = 0; i < 3; i++) assert.equal((await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }), e, d)).res.status, 200);
-  assert.equal((await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }), e, d)).res.status, 429);
-  assert.equal((await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }, { ip: "198.51.100.1" }), e, d)).res.status, 200);
+  for (let i = 0; i < 3; i++) assert.equal((await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), e, d)).res.status, 200);
+  assert.equal((await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), e, d)).res.status, 429);
+  assert.equal((await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }, { ip: "198.51.100.1" }), e, d)).res.status, 200);
   const keys = [];
   const bound = env({ ORDER_LIMITER: { limit: async ({ key }) => { keys.push(key); return { success: false }; } } });
-  const r = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }), bound);
+  const r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), bound);
   assert.equal(r.res.status, 429); assert.deepEqual(keys, ["/order:203.0.113.7"]);
 });
 
@@ -165,17 +174,17 @@ test("Turnstile hook is enforced only when a secret is set", async () => {
     if (String(url).includes("turnstile")) { seen.push(String(init.body)); return new Response(JSON.stringify({ success: init.body.get("response") === "good" })); }
   };
   const e = env({ TURNSTILE_SECRET: "test-only" });
-  let r = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }), e, deps({ fetch: priceFetch(200, ts) }));
+  let r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), e, deps({ fetch: priceFetch(200, ts) }));
   assert.equal(r.res.status, 403); assert.equal(r.j.error, "turnstile");
-  r = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER, turnstile_token: "bad" }), e, deps({ fetch: priceFetch(200, ts) }));
+  r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, turnstile_token: "bad" }), e, deps({ fetch: priceFetch(200, ts) }));
   assert.equal(r.res.status, 403);
-  r = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER, turnstile_token: "good" }), e, deps({ fetch: priceFetch(200, ts) }));
+  r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, turnstile_token: "good" }), e, deps({ fetch: priceFetch(200, ts) }));
   assert.equal(r.res.status, 200);
   assert.equal(seen.length, 2);
 });
 
 test("/order/tx needs the order's tx_token and a valid signature", async () => {
-  const first = await call(post("/order", { product: "bundle_5", currency: "USDC", email: BUYER }));
+  const first = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
   const sig = "5".repeat(88);
   let r = await call(post("/order/tx", { order_id: first.j.order_id, chain: "solana", tx: sig, tx_token: "0".repeat(32) }));
   assert.equal(r.res.status, 403); assert.equal(r.d.sent.length, 0);

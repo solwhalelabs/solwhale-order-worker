@@ -11,7 +11,7 @@ export const SOL_DECIMALS = 9;
 export const PRODUCTS = Object.freeze({
   wallet_report: Object.freeze({ name: "Wallet intelligence report", usdc: "5.00", target: "wallet" }),
   token_report: Object.freeze({ name: "Token due-diligence report", usdc: "3.00", target: "token" }),
-  bundle_5: Object.freeze({ name: "5 report credits", usdc: "12.00", target: null }),
+  bundle_5: Object.freeze({ name: "5 report credits", usdc: "12.00", target: null, online: false }),
   alerts_30d: Object.freeze({ name: "30 days of whale alerts", usdc: "9.00", target: null }),
 });
 

@@ -185,6 +185,8 @@ export async function buildSolanaOrder(body, env, deps) {
   const product = PRODUCTS[body.product];
   if (!product || !Object.prototype.hasOwnProperty.call(PRODUCTS, body.product))
     throw new HttpError(400, "product", "Choose a product from the list.");
+  if (product.online === false)
+    throw new HttpError(400, "product", "This product is not available to order online yet.");
   if (body.currency !== "USDC" && body.currency !== "SOL") throw new HttpError(400, "currency", "Pay with USDC or SOL.");
   let target = null;
   if (product.target) {

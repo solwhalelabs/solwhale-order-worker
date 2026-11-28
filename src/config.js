@@ -4,6 +4,13 @@
 
 export const SALES_SOL = "EswD7FenHrwKLHpfNkEXZctd1Luz5yLKEsUjFv1TCA4H";
 export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+// Base (EVM) USDC, Phase 2. Only the Sales EVM address may receive; the token is Circle's native USDC on Base
+// (https://developers.circle.com/stablecoins/usdc-contract-addresses). Orders on Base are accepted only when
+// the EVM_ENABLED=1 variable is set; the poller has its own switch and the same one-address allowlist.
+export const SALES_EVM = "0x672791c02ff009e8ba37A4C59ed9E2e0F67D201d";
+export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+export const BASE_CHAIN_ID = 8453;
+export const EVM_MAX_UNIQUE = 9999;              // micro-USDC added to the list price to identify the order (under 1 cent)
 export const USDC_DECIMALS = 6;
 export const SOL_DECIMALS = 9;
 

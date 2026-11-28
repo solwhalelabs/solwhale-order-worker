@@ -15,7 +15,7 @@ import {
   SALES_SOL, SOLANA_USDC_MINT, USDC_DECIMALS, SOL_DECIMALS, PRODUCTS, ORDER_TTL_SECONDS,
   QUOTE_TTL_SECONDS, MAX_SOL_LAMPORTS, RAYDIUM_SOL_VAULT, RAYDIUM_USDC_VAULT, DEFAULT_SOLANA_RPC,
   DEFAULT_ALLOWED_ORIGIN, ORDER_ID_RE, CC_TIERS, CC_MIN_CUSTOM_USDC, CC_MAX_CUSTOM_USDC, CC_SESSION_SECONDS,
-  CC_MAX_SOL_LAMPORTS, CC_REFUND_TERMS,
+  CC_MAX_SOL_LAMPORTS, CC_REFUND_TERMS, SALES_EVM, BASE_USDC, BASE_CHAIN_ID, EVM_MAX_UNIQUE,
 } from "./config.js";
 import { isSolanaAddress, randomReference } from "./b58.js";
 import { signedBlock, txHintBlock, txToken, mime, tag, importSigningKey, ccRequestBlock, unb64url, signHex } from "./intake.js";
@@ -205,7 +205,8 @@ export async function solanaPayment(p, env, deps) {
   };
 }
 
-export async function buildSolanaOrder(body, env, deps) {
+// Product, currency, report target and delivery email: the same checks for every network.
+function orderInput(body) {
   const product = PRODUCTS[body.product];
   if (!product || !Object.prototype.hasOwnProperty.call(PRODUCTS, body.product))
     throw new HttpError(400, "product", "Choose a product from the list.");
@@ -221,8 +222,51 @@ export async function buildSolanaOrder(body, env, deps) {
   }
   const email = typeof body.email === "string" ? body.email.trim() : "";
   if (!validEmail(email)) throw new HttpError(400, "email", "Enter a valid email address for delivery.");
+  return { product, target, email };
+}
+
+export async function buildSolanaOrder(body, env, deps) {
+  const { product, target, email } = orderInput(body);
   return solanaPayment({ productId: body.product, productName: product.name, usdc: product.usdc,
     currency: body.currency, target, email }, env, deps);
+}
+
+// ---- Base (EVM) USDC, Phase 2 ----
+export function evmEnabled(env) { return env.EVM_ENABLED === "1"; }
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
+// EVM has no memo. The order is identified by its EXACT amount: the list price plus 1 to 9999 micro-USDC
+// (under one cent). The buyer may also name the wallet they will pay from; the poller then only accepts a
+// transfer from it. The price and the extra amount are set here; the page never sends an amount.
+export async function buildEvmOrder(body, env, deps) {
+  const { product, target, email } = orderInput(body);
+  let payer = null;
+  if (body.payer !== undefined && body.payer !== null && body.payer !== "") {
+    const p = typeof body.payer === "string" ? body.payer.trim() : "";
+    if (!EVM_ADDRESS_RE.test(p) || /^0x0{40}$/.test(p) || p.toLowerCase() === SALES_EVM.toLowerCase())
+      throw new HttpError(400, "payer", "Enter your wallet address on Base (0x followed by 40 letters and numbers), or leave it empty.");
+    payer = p.toLowerCase();
+  }
+  const rb = deps.randomBytes(2);
+  const unique = 1n + BigInt(((rb[0] << 8) | rb[1]) % EVM_MAX_UNIQUE);
+  const nowS = Math.floor(deps.now() / 1000);
+  const amountAtomic = toAtomic(product.usdc, USDC_DECIMALS) + unique;
+  const id = orderId(deps.randomBytes);
+  const amount = fromAtomic(amountAtomic, USDC_DECIMALS);
+  const expires = nowS + ORDER_TTL_SECONDS;
+  return {
+    fields: {
+      order_id: id, chain: "base", product: body.product, currency: "USDC", amount, amount_atomic: amountAtomic.toString(),
+      token: BASE_USDC, recipient: SALES_EVM, reference: null, memo: id, target, email, payer,
+      created_at: nowS, expires_at: expires, quote_usd: null, quote_expires_at: null,
+    },
+    public: {
+      ok: true, order_id: id, chain: "base", chain_id: BASE_CHAIN_ID, product: { id: body.product, name: product.name, usdc: product.usdc },
+      currency: "USDC", amount, amount_atomic: amountAtomic.toString(), recipient: SALES_EVM, token: BASE_USDC, payer,
+      created_at: nowS, expires_at: expires,
+      eip681_url: "ethereum:" + BASE_USDC + "@" + BASE_CHAIN_ID + "/transfer?address=" + SALES_EVM + "&uint256=" + amountAtomic.toString(),
+    },
+  };
 }
 
 function intakeText(f, block, extra) {
@@ -378,6 +422,7 @@ export async function handle(request, env, deps) {
     if (url.pathname === "/order") {
       const o = await buildOrder(body, env, deps);
       await sendOrderMail(env, deps, o.fields);
+      if (o.fields.chain === "base") return json(200, { ...o.public, tx_token: await txToken(o.public.order_id, env.ORDER_SIGNING_JWK) }, ch);
       return json(200, await withTokens(env, o.public, o.fields.product, o.public.product.usdc), ch);
     }
 
@@ -419,7 +464,9 @@ export async function handle(request, env, deps) {
     }
 
     // POST /order/tx
-    const id = body.order_id, tx = body.tx, chain = body.chain;
+    const id = body.order_id, chain = body.chain;
+    if (chain !== "solana" && !evmEnabled(env)) throw new HttpError(400, "chain", "This network is not accepted.");
+    const tx = chain === "base" && typeof body.tx === "string" ? body.tx.toLowerCase() : body.tx;
     if (typeof id !== "string" || !ORDER_ID_RE.test(id)) throw new HttpError(400, "order_id", "Invalid order ID.");
     if (typeof body.tx_token !== "string" || body.tx_token !== (await txToken(id, env.ORDER_SIGNING_JWK)))
       throw new HttpError(403, "tx_token", "Invalid request.");
@@ -443,11 +490,12 @@ export function validTx(chain, tx) {
   return false;
 }
 
-// Chains accepted by /order/tx. Phase 1: Solana only.
-const EVM_CHAINS_FOR_TX = [];
+// Chains accepted by /order/tx. Base is only usable when EVM_ENABLED=1 (checked in the route).
+const EVM_CHAINS_FOR_TX = ["base"];
 
 async function buildOrder(body, env, deps) {
   const chain = body.chain === undefined ? "solana" : body.chain;
   if (chain === "solana") return buildSolanaOrder(body, env, deps);
+  if (chain === "base" && evmEnabled(env)) return buildEvmOrder(body, env, deps);
   throw new HttpError(400, "chain", "This network is not accepted.");
 }

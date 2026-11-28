@@ -81,6 +81,17 @@ Check: `curl https://api.solwhalelabs.com/health` returns `{"ok":true}`.
   The pages need `https://challenges.cloudflare.com` in their Content-Security-Policy for scripts
   and frames; the checkout and Contract Check pages already carry it.
 
+* **Pay in USDC on Base (optional, off by default)**: set `EVM_ENABLED = "1"` under `[vars]` in `wrangler.toml` and
+  deploy. Until then the Worker answers any `chain: "base"` request with HTTP 400 `chain`. The order is for the
+  Sales EVM address `0x672791c02ff009e8ba37A4C59ed9E2e0F67D201d` on Base (chain ID 8453), USDC only, on Circle's
+  contract `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`. EVM has no memo, so the Worker adds 1 to 9,999 micro-USDC
+  (under one cent) to the list price and the buyer pays exactly that amount; an optional `payer` address locks the
+  order to one sending wallet. `POST /order/tx` then accepts a Base transaction hash as a pointer. Turnstile and the rate
+  limit apply as for Solana; Contract Check stays Solana-only. **Order of switching on**: the poller first
+  (`SWP_EVM_ENABLED=1`, see solwhale-watch-pay `docs/EVM-BASE.md`), then this variable, then the checkout page's
+  `evm.enabled` in its `config.json`. Turning it off again is the reverse; open Base orders still settle while the
+  poller has it on.
+
 ## Undo
 
 Workers -> solwhale-order-worker -> Settings -> **Delete**. The checkout page then shows that online

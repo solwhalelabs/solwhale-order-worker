@@ -1,0 +1,25 @@
+# solwhale-order-worker
+
+Cloudflare Worker behind the SolWhale online checkout (`https://api.solwhalelabs.com`).
+
+* `POST /order` - Watch products. Checks the product against the locked price list
+  (`src/config.js`: wallet_report 5, token_report 3, bundle_5 12, alerts_30d 9 USDC) and the
+  target address, makes the order ID and Solana Pay reference, and returns amount, recipient
+  (the Sales account), reference and memo (= order ID). The browser never sets an amount.
+* `POST /contract-check` - Request a Contract Check (Quick 49, Standard 149 USDC; Custom by quote).
+  All form fields are validated here; the registry confirmation is required only when the
+  opt-in is ticked.
+* `POST /contract-check/accept` - accept a signed Custom quote code; the price comes from the code.
+* `POST /order/requote` - fresh 15-minute SOL quote for the same order.
+* `POST /order/tx` - the buyer's browser reports its transaction (a pointer only).
+
+Every order is emailed (Ed25519-signed, base64 UTF-8) to one verified inbox before the response
+is returned; if that email fails the customer gets an error and no payment request. The delivery
+email never goes on-chain. CORS allows `https://solwhalelabs.com` only. Rate limit and optional
+Turnstile hooks are built in. The poller (`solwhale-watch-pay`, `import-order`) verifies the
+signature with the public key and re-checks every field against its own config.
+
+    npm test                 # node --test test/*.test.js
+    npx wrangler dev         # local; put a throwaway ORDER_SIGNING_JWK in .dev.vars (git-ignored)
+
+Setup: see SETUP.md. No secrets live in this repo.

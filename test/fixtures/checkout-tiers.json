@@ -1,0 +1,25 @@
+{
+  "_comment": "Copy of the tiers (id, needs_subject, USDC price) from the live checkout config.json. Update together with src/config.js.",
+  "tiers": [
+    {
+      "id": "wallet_report",
+      "needs_subject": "wallet",
+      "usdc": "5.00"
+    },
+    {
+      "id": "token_report",
+      "needs_subject": "token",
+      "usdc": "3.00"
+    },
+    {
+      "id": "bundle_5",
+      "needs_subject": null,
+      "usdc": "12.00"
+    },
+    {
+      "id": "alerts_30d",
+      "needs_subject": null,
+      "usdc": "9.00"
+    }
+  ]
+}

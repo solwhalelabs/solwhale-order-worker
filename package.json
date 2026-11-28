@@ -1,0 +1,14 @@
+{
+  "name": "solwhale-order-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Order intake for the SolWhale online checkout (Cloudflare Worker).",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.0"
+  }
+}

@@ -1,0 +1,44 @@
+# Cloudflare Worker for the SolWhale Watch online checkout. No secrets in this file.
+# See SETUP.md for the exact Cloudflare steps. Replace every REPLACE_ value before deploying.
+name = "solwhale-order-worker"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = false
+preview_urls = false
+
+# Workers Custom Domain. The apex solwhalelabs.com is DNS-only to GitHub Pages, so a route on
+# the apex would never reach the Worker; a separate API hostname is used instead. Deploying
+# creates the DNS record and certificate for this hostname. It must not already exist in DNS.
+routes = [
+  { pattern = "api.solwhalelabs.com", custom_domain = true }
+]
+
+[vars]
+ALLOWED_ORIGIN = "https://solwhalelabs.com"
+# Sender address on the solwhalelabs.com zone (Email Routing must be enabled on the zone).
+INTAKE_FROM = "orders@solwhalelabs.com"
+# Must equal send_email.destination_address below (a verified Email Routing destination).
+INTAKE_TO = "REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS"
+# Keyless Solana RPC used only to read the SOL/USDC pool reserves for SOL quotes.
+SOLANA_RPC_URL = "https://solana-rpc.publicnode.com"
+# Contract Check Custom quote codes: the operator's quote-signing PUBLIC key (64 hex chars,
+# printed by `python3 -m solwhale_pay cc-keygen`). Not a secret. Until it is set, quote links are refused
+# as not valid; Custom requests can still be submitted.
+QUOTE_PUBKEY = "REPLACE_WITH_QUOTE_PUBKEY_HEX"
+
+# Delivers the private order details. Cloudflare only allows verified destination addresses.
+[[send_email]]
+name = "ORDER_EMAIL"
+destination_address = "REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS"
+
+# Workers Rate Limiting binding: 10 order requests per 60 s per client IP (per Cloudflare
+# location). If your plan or wrangler version refuses this block, delete it: the Worker then
+# uses its built-in per-isolate fallback limit.
+[[ratelimits]]
+name = "ORDER_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+# Secrets (set with `npx wrangler secret put NAME`, never written here):
+#   ORDER_SIGNING_JWK  required  Ed25519 private JWK from scripts/make-signing-key.mjs
+#   TURNSTILE_SECRET   optional  turns on the Turnstile check for POST /order and /contract-check

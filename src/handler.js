@@ -117,17 +117,34 @@ async function rateLimited(env, key, nowMs) {
   return hits.length > max;
 }
 
-// ---- Turnstile hook: enforced only when TURNSTILE_SECRET is set ----
-async function turnstileOk(env, fetchFn, token, ip) {
-  if (!env.TURNSTILE_SECRET) return true;
-  if (typeof token !== "string" || !token || token.length > 2048) return false;
+// ---- Turnstile: server-side siteverify, enforced whenever the TURNSTILE_SECRET secret is set ----
+// The secret only ever comes from the Worker's environment (`wrangler secret put TURNSTILE_SECRET`);
+// it is never in the repo, a response or a log line. Without it the check is off and the Worker
+// logs one warning per isolate so a missing secret is visible in `wrangler tail`.
+export const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const TURNSTILE_MISSING = "Please complete the check above the button, then try again.";
+const TURNSTILE_FAILED = "The check did not pass or has expired. Please complete it again and try again.";
+let turnstileWarned = false;
+export function _resetTurnstileWarning() { turnstileWarned = false; }
+async function turnstileCheck(env, fetchFn, token, ip) {
+  if (!env.TURNSTILE_SECRET) {
+    if (!turnstileWarned) { turnstileWarned = true; console.warn("TURNSTILE_SECRET is not set: orders are accepted without a Turnstile check."); }
+    return;
+  }
+  if (typeof token !== "string" || !token) throw new HttpError(400, "turnstile", TURNSTILE_MISSING);
+  if (token.length > 2048) throw new HttpError(400, "turnstile", TURNSTILE_FAILED);
   const form = new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token });
-  if (ip) form.set("remoteip", ip);
+  if (ip && ip !== "unknown") form.set("remoteip", ip);
+  let j = null;
   try {
-    const r = await fetchFn("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form });
-    const j = await r.json();
-    return !!(j && j.success);
-  } catch { return false; }
+    const r = await fetchFn(TURNSTILE_VERIFY_URL, { method: "POST", body: form });
+    j = await r.json();
+  } catch { j = null; }
+  if (j && j.success === true) return;
+  // Fail closed. Log only Cloudflare's error codes (never the token or the secret).
+  const codes = j && Array.isArray(j["error-codes"]) ? j["error-codes"].filter((c) => typeof c === "string").slice(0, 5).join(",") : "no-answer";
+  console.warn("Turnstile check failed: " + codes);
+  throw new HttpError(400, "turnstile", TURNSTILE_FAILED);
 }
 
 async function readJson(request) {
@@ -354,9 +371,9 @@ export async function handle(request, env, deps) {
       throw new HttpError(429, "rate", "Too many requests. Wait a few minutes and try again.");
     const body = await readJson(request);
     if (body.website) throw new HttpError(400, "bad_request", "Invalid request.");   // honeypot field
-    const creating = url.pathname === "/order" || url.pathname === "/contract-check";
-    if (creating && !(await turnstileOk(env, deps.fetch, body.turnstile_token, ip)))
-      throw new HttpError(403, "turnstile", "Please complete the check and try again.");
+    // Every path that creates an order or a payment request needs a fresh Turnstile token.
+    if (url.pathname === "/order" || url.pathname === "/contract-check" || url.pathname === "/contract-check/accept")
+      await turnstileCheck(env, deps.fetch, body.turnstile_token, ip);
 
     if (url.pathname === "/order") {
       const o = await buildOrder(body, env, deps);

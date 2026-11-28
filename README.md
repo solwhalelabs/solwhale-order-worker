@@ -15,8 +15,7 @@ Cloudflare Worker behind the SolWhale online checkout (`https://api.solwhalelabs
 
 Every order is emailed (Ed25519-signed, base64 UTF-8) to one verified inbox before the response
 is returned; if that email fails the customer gets an error and no payment request. The delivery
-email never goes on-chain. CORS allows `https://solwhalelabs.com` only. Rate limit and optional
-Turnstile hooks are built in. The poller (`solwhale-watch-pay`, `import-order`) verifies the
+email never goes on-chain. CORS allows `https://solwhalelabs.com` only. A rate limit and a Turnstile check (enforced when `TURNSTILE_SECRET` is set; see SETUP.md) are built in. The poller (`solwhale-watch-pay`, `import-order`) verifies the
 signature with the public key and re-checks every field against its own config.
 
     npm test                 # node --test test/*.test.js

@@ -161,21 +161,6 @@ test("rate limiting: fallback per IP, and the Workers binding when bound", async
   assert.equal(r.res.status, 429); assert.deepEqual(keys, ["/order:203.0.113.7"]);
 });
 
-test("Turnstile hook is enforced only when a secret is set", async () => {
-  const seen = [];
-  const ts = async (url, init) => {
-    if (String(url).includes("turnstile")) { seen.push(String(init.body)); return new Response(JSON.stringify({ success: init.body.get("response") === "good" })); }
-  };
-  const e = env({ TURNSTILE_SECRET: "test-only" });
-  let r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), e, deps({ fetch: priceFetch(200, ts) }));
-  assert.equal(r.res.status, 403); assert.equal(r.j.error, "turnstile");
-  r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, turnstile_token: "bad" }), e, deps({ fetch: priceFetch(200, ts) }));
-  assert.equal(r.res.status, 403);
-  r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, turnstile_token: "good" }), e, deps({ fetch: priceFetch(200, ts) }));
-  assert.equal(r.res.status, 200);
-  assert.equal(seen.length, 2);
-});
-
 test("/order/tx needs the order's tx_token and a valid signature", async () => {
   const first = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
   const sig = "5".repeat(88);

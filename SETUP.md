@@ -55,9 +55,31 @@ Check: `curl https://api.solwhalelabs.com/health` returns `{"ok":true}`.
 
 * **Rate limit**: the `[[ratelimits]]` block (10 requests per minute per IP). If `wrangler deploy`
   refuses it on your plan, delete that block; the built-in fallback limit still applies.
-* **Turnstile**: Dashboard -> **Turnstile** -> **Add widget** for `solwhalelabs.com` (Managed).
-  Give the **site key** to the Team Manager for the checkout page, and store the secret with
-  `npx wrangler secret put TURNSTILE_SECRET`. Without it the check is off.
+* **Turnstile (bot check on orders)**: the Worker verifies a Cloudflare Turnstile token on
+  `POST /order`, `POST /contract-check` and `POST /contract-check/accept`. It is enforced whenever
+  the `TURNSTILE_SECRET` secret exists; without it the check is off and the Worker logs
+  `TURNSTILE_SECRET is not set` once per isolate. The 10 requests per minute per IP limit stays and
+  runs before the check. A missing, expired or failed token gets HTTP 400 with `"error": "turnstile"`
+  and a plain message; if Cloudflare's siteverify cannot be reached the order is refused (fail closed).
+  Whoever holds Cloudflare access does this, **in this order** (so no real order is ever refused):
+  1. Dashboard -> **Turnstile** -> **Add widget**. Hostnames: `solwhalelabs.com`. Mode: Managed.
+     Copy the **site key** (starts with `0x`; it is public) and the **secret key**.
+  2. Give the site key to the Team Manager. It goes into two config files, `turnstile_sitekey` in
+     `solwhale-watch-pay/config.json` and in `contract-check/config.json`. Until a real key
+     is there the pages show no widget (the placeholder `REPLACE_WITH_TURNSTILE_SITEKEY` is ignored).
+     Publish those pages.
+  3. Only after the widget shows on both pages, store the secret (it is never written to any file or
+     repo, and never sent to the Team Manager):
+
+         npx wrangler secret put TURNSTILE_SECRET
+
+     A secret put on a deployed Worker applies right away.
+  4. Check: `curl -s -X POST https://api.solwhalelabs.com/order -H 'origin: https://solwhalelabs.com' -H 'content-type: application/json' -d '{}'`
+     now answers 400 `turnstile` (before 400 `product` or similar), and an order placed from the
+     checkout page still works.
+  Rollback: `npx wrangler secret delete TURNSTILE_SECRET` turns the check off again.
+  The pages need `https://challenges.cloudflare.com` in their Content-Security-Policy for scripts
+  and frames; the checkout and Contract Check pages already carry it.
 
 ## Undo
 

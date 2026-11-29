@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { _resetMemoryLimiter, solanaPayUrl, toAtomic, fromAtomic, validEmail } from "../src/handler.js";
+import { _resetMemoryLimiter, rateKeyIp, solanaPayUrl, toAtomic, fromAtomic, validEmail } from "../src/handler.js";
 import { PRODUCTS, SALES_SOL, SOLANA_USDC_MINT } from "../src/config.js";
 import { b58decode, isOnCurve, isSolanaAddress } from "../src/b58.js";
 import { canonical, FIELDS, decodeMime } from "../src/intake.js";
@@ -174,6 +174,17 @@ test("rate limiting: a binding that throws falls back to the per-isolate limit",
   const s = [];
   for (let i = 0; i < 3; i++) s.push((await call(post("/contract-check", {}), e)).res.status);
   assert.equal(s[2], 429); assert.notEqual(s[0], 429);
+});
+
+test("rate limiting: IPv6 counts per /64, IPv4 per address", async () => {
+  assert.equal(rateKeyIp("203.0.113.7"), "203.0.113.7");
+  assert.equal(rateKeyIp("2a09:bac5:277f:3adc::5dd:11"), "2a09:bac5:277f:3adc::/64");
+  assert.equal(rateKeyIp("2a09:bac5:277f:3adc:1:2:3:4"), "2a09:bac5:277f:3adc::/64");
+  assert.equal(rateKeyIp("2001:db8::1"), "2001:db8:0:0::/64");
+  const e = env({ FALLBACK_RATE_MAX: "3" });
+  const s = [];
+  for (let i = 0; i < 5; i++) s.push((await call(post("/order", { product: "nope" }, { ip: "2001:db8:1:2::" + (i + 1).toString(16) }), e)).res.status);
+  assert.deepEqual(s, [400, 400, 400, 429, 429]);
 });
 
 test("/order/tx needs the order's tx_token and a valid signature", async () => {

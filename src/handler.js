@@ -116,6 +116,16 @@ function memoryLimited(env, key, nowMs) {
   if (memoryHits.size > 5000) memoryHits.clear();
   return hits.length > max;
 }
+// IPv6 clients often get a new address per connection inside one /64 (privacy addresses, some
+// proxies), so a per-address key never trips. Count IPv6 by its /64 network; IPv4 stays per address.
+export function rateKeyIp(ip) {
+  if (!ip.includes(":")) return ip;
+  let parts = ip.split("%")[0].toLowerCase().split("::");
+  const head = parts[0] ? parts[0].split(":") : [];
+  const tail = parts.length > 1 && parts[1] ? parts[1].split(":") : [];
+  const full = parts.length > 1 ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
+  return full.slice(0, 4).map((h) => (parseInt(h || "0", 16) || 0).toString(16)).join(":") + "::/64";
+}
 async function rateLimited(env, key, nowMs) {
   const local = memoryLimited(env, key, nowMs);
   let bound = false;
@@ -421,7 +431,7 @@ export async function handle(request, env, deps) {
     try { await importSigningKey(env.ORDER_SIGNING_JWK); }
     catch { throw new HttpError(503, "not_configured", "Online checkout is not available right now."); }
     const ip = request.headers.get("cf-connecting-ip") || "unknown";
-    if (await rateLimited(env, url.pathname + ":" + ip, deps.now()))
+    if (await rateLimited(env, url.pathname + ":" + rateKeyIp(ip), deps.now()))
       throw new HttpError(429, "rate", "Too many requests. Wait a few minutes and try again.");
     const body = await readJson(request);
     if (body.website) throw new HttpError(400, "bad_request", "Invalid request.");   // honeypot field

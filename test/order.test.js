@@ -161,6 +161,21 @@ test("rate limiting: fallback per IP, and the Workers binding when bound", async
   assert.equal(r.res.status, 429); assert.deepEqual(keys, ["/order:203.0.113.7"]);
 });
 
+test("rate limiting: a permissive binding (always success) still gets the per-isolate limit", async () => {
+  const e = env({ ORDER_LIMITER: { limit: async () => ({ success: true }) } });
+  const statuses = [];
+  for (let i = 0; i < 25; i++) statuses.push((await call(post("/order", { product: "nope" }), e)).res.status);
+  assert.deepEqual(statuses.slice(0, 10), Array(10).fill(400));   // invalid body, counted before validation
+  assert.ok(statuses.slice(10).every((s) => s === 429));
+});
+
+test("rate limiting: a binding that throws falls back to the per-isolate limit", async () => {
+  const e = env({ FALLBACK_RATE_MAX: "2", ORDER_LIMITER: { limit: async () => { throw new Error("down"); } } });
+  const s = [];
+  for (let i = 0; i < 3; i++) s.push((await call(post("/contract-check", {}), e)).res.status);
+  assert.equal(s[2], 429); assert.notEqual(s[0], 429);
+});
+
 test("/order/tx needs the order's tx_token and a valid signature", async () => {
   const first = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
   const sig = "5".repeat(88);

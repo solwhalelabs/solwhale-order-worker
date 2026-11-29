@@ -102,19 +102,29 @@ function json(status, obj, extra) {
     "x-content-type-options": "nosniff", ...extra } });
 }
 
-// ---- rate limiting (Workers Rate Limiting binding if bound, else a per-isolate fallback) ----
+// ---- rate limiting ----
+// Two layers, both always on. The Workers Rate Limiting binding (ORDER_LIMITER) is per-location,
+// eventually consistent and permissive, so a fast burst can pass it; a live test on 29 Nov 2026 saw
+// 100 requests from one IP in about 70 s with no 429. The per-isolate counter below therefore runs on
+// every request too, not only when the binding is missing. A request is refused if either layer says so.
 const memoryHits = new Map();
 export function _resetMemoryLimiter() { memoryHits.clear(); }
-async function rateLimited(env, key, nowMs) {
-  if (env.ORDER_LIMITER && typeof env.ORDER_LIMITER.limit === "function") {
-    const { success } = await env.ORDER_LIMITER.limit({ key });
-    return !success;
-  }
-  const windowMs = 10 * 60 * 1000, max = Number(env.FALLBACK_RATE_MAX || 10);
+function memoryLimited(env, key, nowMs) {
+  const windowMs = 60 * 1000, max = Number(env.FALLBACK_RATE_MAX || 10);
   const hits = (memoryHits.get(key) || []).filter((t) => nowMs - t < windowMs);
   hits.push(nowMs); memoryHits.set(key, hits);
   if (memoryHits.size > 5000) memoryHits.clear();
   return hits.length > max;
+}
+async function rateLimited(env, key, nowMs) {
+  const local = memoryLimited(env, key, nowMs);
+  let bound = false;
+  if (env.ORDER_LIMITER && typeof env.ORDER_LIMITER.limit === "function") {
+    try { const { success } = await env.ORDER_LIMITER.limit({ key }); bound = success === false; }
+    catch { bound = false; }   // binding error: the local counter still applies
+  }
+  if (local || bound) console.log("rate_limited path=" + key.split(":")[0] + " by=" + (bound ? "binding" : "isolate"));
+  return local || bound;
 }
 
 // ---- Turnstile: server-side siteverify, enforced whenever the TURNSTILE_SECRET secret is set ----

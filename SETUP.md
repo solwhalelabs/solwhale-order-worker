@@ -10,15 +10,15 @@ is on (MX `route1/2/3.mx.cloudflare.net`, SPF includes `_spf.mx.cloudflare.net`)
 ## 1. Verify the inbox that receives orders
 
 1. Cloudflare dashboard -> select **solwhalelabs.com** -> **Email** -> **Email Routing** -> **Destination addresses**.
-2. **Add destination address**: the bot inbox address the Team Manager gives you.
+2. **Add destination address**: the bot inbox address the team gives you.
 3. Cloudflare emails a verification link to that inbox. The bot reads it and passes the link to you; open it
-   (or ask the Team Manager to confirm it is verified). The address must show **Verified**.
+   (or ask the team to confirm it is verified). The address must show **Verified**.
 
 ## 2. Put the address in `wrangler.toml`
 
 Replace both `REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS` values (`INTAKE_TO` and
 `send_email.destination_address`) with that same verified address. It must be the bot inbox the
-Team Manager gives you, never a personal email address. Free plan: Workers
+team gives you, never a personal email address. Free plan: Workers
 can only send to verified destination addresses, which is all this Worker needs.
 
 ## 3. Install and log in (on your own computer)
@@ -32,7 +32,7 @@ can only send to verified destination addresses, which is all this Worker needs.
     npx wrangler secret put ORDER_SIGNING_JWK < signing-key.private.jwk
     rm signing-key.private.jwk
 
-The script prints a **public** key (64 hex characters). Send that line to the Team Manager: it
+The script prints a **public** key (64 hex characters). Send that line to the team: it
 goes into the poller as `SWP_ORDER_PUBKEY`. It is not a secret. Never send the `.private.jwk` file
 to anyone; after `secret put` it is not needed (if lost, make a new key and repeat this step).
 
@@ -64,12 +64,12 @@ Check: `curl https://api.solwhalelabs.com/health` returns `{"ok":true}`.
   Whoever holds Cloudflare access does this, **in this order** (so no real order is ever refused):
   1. Dashboard -> **Turnstile** -> **Add widget**. Hostnames: `solwhalelabs.com`. Mode: Managed.
      Copy the **site key** (starts with `0x`; it is public) and the **secret key**.
-  2. Give the site key to the Team Manager. It goes into two config files, `turnstile_sitekey` in
+  2. Give the site key to the team. It goes into two config files, `turnstile_sitekey` in
      `solwhale-watch-pay/config.json` and in `contract-check/config.json`. Until a real key
      is there the pages show no widget (the placeholder `REPLACE_WITH_TURNSTILE_SITEKEY` is ignored).
      Publish those pages.
   3. Only after the widget shows on both pages, store the secret (it is never written to any file or
-     repo, and never sent to the Team Manager):
+     repo, and never sent to the team):
 
          npx wrangler secret put TURNSTILE_SECRET
 

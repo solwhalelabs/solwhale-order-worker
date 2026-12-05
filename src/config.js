@@ -19,7 +19,7 @@ export const PRODUCTS = Object.freeze({
   wallet_report: Object.freeze({ name: "Wallet report", usdc: "5.00", target: "wallet" }),
   token_report: Object.freeze({ name: "Token report", usdc: "3.00", target: "token" }),
   bundle_5: Object.freeze({ name: "5 report credits", usdc: "12.00", target: null, online: false }),
-  alerts_30d: Object.freeze({ name: "30 days of whale alerts", usdc: "9.00", target: null }),
+  alerts_30d: Object.freeze({ name: "30 days of whale alerts", usdc: "9.00", target: null, online: false }),
 });
 
 export const ORDER_TTL_SECONDS = 24 * 3600;      // same as the poller's order_ttl_minutes (1440)

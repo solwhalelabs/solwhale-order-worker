@@ -1,0 +1,73 @@
+# Example Worker config listing every binding and var name the live Worker uses.
+# Copy to wrangler.toml (git-ignored) and replace every REPLACE_ value locally before deploying.
+# No secrets in this file. Secrets are set with `npx wrangler secret put NAME`:
+#   ORDER_SIGNING_JWK  required  Ed25519 signing JWK from scripts/make-signing-key.mjs
+#   TURNSTILE_SECRET   optional  Turnstile check on order paths
+#   HELIUS_API_KEY     optional  POST /rpc/scan answers 503 until set
+# REQUEST_TO is a plain var (an address); POST /request answers 503 until it is set.
+# EVM_ENABLED is not set: Base orders stay off.
+
+# Cloudflare Worker for the SolWhale Watch online checkout. No secrets in this file.
+# See SETUP.md for the exact Cloudflare steps. Replace every REPLACE_ value before deploying.
+name = "solwhale-order-worker"
+# account_id: set locally (not committed)
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = false
+preview_urls = false
+
+# Workers Custom Domain. The apex solwhalelabs.com is DNS-only to GitHub Pages, so a route on
+# the apex would never reach the Worker; a separate API hostname is used instead. Deploying
+# creates the DNS record and certificate for this hostname. It must not already exist in DNS.
+routes = [
+  { pattern = "api.solwhalelabs.com", custom_domain = true }
+]
+
+[vars]
+# Box intake puller Ed25519 key, the shareable half (not a secret)
+INTAKE_PUBKEY = "babb7add0ec30fc465d79ad459b101a58e9e5bc19b1329137937c58bf03a1ca2"
+ALLOWED_ORIGIN = "https://solwhalelabs.com"
+# Sender address on the solwhalelabs.com zone (Email Routing must be enabled on the zone).
+INTAKE_FROM = "orders@solwhalelabs.com"
+# Must equal send_email.destination_address below (a confirmed Email Routing destination).
+INTAKE_TO = "REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS"
+# Keyless Solana RPC used only to read the SOL/USDC pool reserves for SOL quotes.
+SOLANA_RPC_URL = "https://solana-rpc.publicnode.com"
+# Contract Check Custom quote codes: the operator's quote-checking key (shareable half) (64 hex chars,
+# printed by `python3 -m solwhale_pay cc-keygen`). Not a secret. Until it is set, quote links are refused
+# as not valid; Custom requests can still be submitted.
+QUOTE_PUBKEY = "94d73b6b6aa2650eb2341e9bf5c3a22a53c750972ec8356d76afc859a8bdbdc9"
+# Box mail-checking key (Ed25519, shareable half, not a secret) for POST /mail/send.
+MAIL_PUBKEY = "b2a3fcbd66e6e698ad736d0d060e9902ecec484f76de8f38e3a9a333fa28253b"
+
+# Delivers the order details. Cloudflare only allows confirmed destination addresses.
+[[send_email]]
+name = "ORDER_EMAIL"
+destination_address = "REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS"
+
+# Customer/ops mail via POST /mail/send; locked to this sender.
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["support@solwhalelabs.com"]
+
+# Workers Rate Limiting binding: 10 order requests per 60 s per client IP (per Cloudflare
+# location). If your plan or wrangler version refuses this block, delete it: the Worker then
+# uses its built-in per-isolate fallback limit.
+[[ratelimits]]
+name = "ORDER_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+# Secrets (set with `npx wrangler secret put NAME`, never written here):
+#   ORDER_SIGNING_JWK  required  Ed25519 signing JWK from scripts/make-signing-key.mjs
+#   TURNSTILE_SECRET   optional  turns on the Turnstile check for POST /order and /contract-check
+
+[[kv_namespaces]]
+binding = "ORDERS_INTAKE"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# SCAN_LIMITER for POST /rpc/scan (Phase A). Required; without it /rpc/scan answers 503 not_configured.
+[[ratelimits]]
+name = "SCAN_LIMITER"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }

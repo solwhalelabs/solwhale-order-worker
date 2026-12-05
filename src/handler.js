@@ -8,17 +8,31 @@
 //                    (authorised by the tx_token from /order). Only a pointer; the poller still
 //                    verifies everything on-chain.
 // GET  /health    -> {"ok":true}
+// POST /rpc/scan  -> Dust Sweeper full scan: getTokenAccountsByOwner (Token, Token-2022) and getMultipleAccounts,
+//                    plus getTokenLargestAccounts for Token Check's Top holders; read-only, forwarded to Helius
+//                    with the server-side key (src/scan-proxy.js).
+// POST /mail/send -> box-only, Ed25519-signed (MAIL_PUBKEY only; no fallback to INTAKE_PUBKEY): sends one
+//                    fixed-template mail (customer confirmation, report delivery, internal alert)
+//                    From/Reply-To support@ through the EMAIL binding (src/mail.js). No free text, no CORS,
+//                    refused when Origin is present. Refused with 401 when MAIL_PUBKEY is unset.
+// GET  /intake/pending, POST /intake/ack -> box-only pull of the signed order blocks (src/intake-api.js);
+//                    Ed25519-authenticated, no CORS, refused when an Origin header is present.
 //
-// The buyer's email never leaves this Worker except inside the intake email. It is never put in
+// The buyer's email never leaves this Worker except inside the intake email and the fixed-template
+// confirmation mails sent through /mail/send. It is never put in
 // the memo, the reference, the Solana Pay link, or any response.
 import {
   SALES_SOL, SOLANA_USDC_MINT, USDC_DECIMALS, SOL_DECIMALS, PRODUCTS, ORDER_TTL_SECONDS,
   QUOTE_TTL_SECONDS, MAX_SOL_LAMPORTS, RAYDIUM_SOL_VAULT, RAYDIUM_USDC_VAULT, DEFAULT_SOLANA_RPC,
   DEFAULT_ALLOWED_ORIGIN, ORDER_ID_RE, CC_TIERS, CC_MIN_CUSTOM_USDC, CC_MAX_CUSTOM_USDC, CC_SESSION_SECONDS,
-  CC_MAX_SOL_LAMPORTS, CC_REFUND_TERMS, SALES_EVM, BASE_USDC, BASE_CHAIN_ID, EVM_MAX_UNIQUE,
+  CC_MAX_SOL_LAMPORTS, CC_REFUND_TERMS, CC_DISCLAIMER, SALES_EVM, BASE_USDC, BASE_CHAIN_ID, EVM_MAX_UNIQUE,
 } from "./config.js";
 import { isSolanaAddress, randomReference } from "./b58.js";
 import { signedBlock, txHintBlock, txToken, mime, tag, importSigningKey, ccRequestBlock, unb64url, signHex } from "./intake.js";
+import { putPending, verifyIntakeAuth, listPending, ack, AuthError } from "./intake-api.js";
+import { SCAN_PATH, handleScan } from "./scan-proxy.js";
+import { validateToolRequest, requestText, RequestError } from "./request.js";
+import { sendTemplatedMail, MailError, MAX_MAIL_BODY } from "./mail.js";
 
 const ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const EMAIL_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$/;
@@ -354,7 +368,7 @@ export function validateCcRequest(b) {
     if (!namesTarget || !/registry/i.test(conf) || conf.length < 30)
       err("registry_opt_in_confirmation", "The confirmation must name the project, the exact commit or address, and agree to a public registry entry.");
   }
-  if (b.accept_disclaimer !== true) err("accept_disclaimer", "Please tick the box to accept: quick security review; not a full audit; no guarantee that the code is safe.");
+  if (b.accept_disclaimer !== true) err("accept_disclaimer", "Please tick the box to confirm you have read: " + CC_DISCLAIMER);
   return { repo_or_address: repo, tier: b.tier, contact_email: email, telegram_handle: tg || null, notes: notes.trim() || null,
     registry_opt_in: optIn, registry_opt_in_confirmation: optIn ? conf : null, accept_disclaimer: true };
 }
@@ -393,11 +407,13 @@ export async function verifyQuote(code, env, nowS) {
   return q;
 }
 
-async function sendOrderMail(env, deps, fields, extraBlock, extraText) {
+async function sendOrderMail(env, deps, fields, extraBlock, extraText, kvSuffix) {
   const block = await signedBlock(fields, env.ORDER_SIGNING_JWK);
   const subject = "Order " + fields.order_id + " (" + fields.product + ", " + fields.amount + " " + fields.currency + ")";
   const nonce = await tag(env.ORDER_SIGNING_JWK, fields.order_id + "\n" + fields.reference);
   await sendMail(env, deps, subject, intakeText(fields, block, [extraBlock, extraText].filter(Boolean).join("\n\n")), fields.order_id + "." + nonce);
+  // Part B: the same signed text for the box puller (a Contract Check request block first, then the order block).
+  await putPending(env, fields.order_id, [extraBlock, block].filter(Boolean).join("\n\n") + "\n", kvSuffix);
 }
 async function sendMail(env, deps, subject, text, idPart) {
   try {
@@ -414,10 +430,77 @@ async function withTokens(env, pub, product, usdc) {
     requote_token: await requoteToken(env, pub.order_id, product, usdc) };
 }
 
-const ROUTES = new Set(["/order", "/order/tx", "/order/requote", "/contract-check", "/contract-check/accept"]);
+const ROUTES = new Set(["/order", "/order/tx", "/order/requote", "/contract-check", "/contract-check/accept", "/request"]);
+
+// Box-only intake routes. No CORS headers on any answer; a request with an Origin header is refused.
+const INTAKE_ROUTES = { "/intake/pending": "GET", "/intake/ack": "POST" };
+async function handleIntake(request, env, deps, url) {
+  const plain = (status, obj) => json(status, obj);
+  if (request.headers.get("origin")) return plain(403, { ok: false, error: "origin" });
+  if (request.method !== INTAKE_ROUTES[url.pathname]) return plain(405, { ok: false, error: "method" });
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  if (await rateLimited(env, "/intake:" + rateKeyIp(ip), deps.now())) return plain(429, { ok: false, error: "rate" });
+  // Hash the raw body bytes exactly as received; decode the text separately for JSON.
+  const bytes = request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array(0);
+  if (bytes.length > MAX_BODY) return plain(413, { ok: false, error: "too_large" });
+  try { await verifyIntakeAuth(request, url.pathname, bytes, env, deps.now(), env.INTAKE_PUBKEY); }
+  catch (e) {
+    if (e instanceof AuthError) { console.warn("intake_auth_refused code=" + e.code); return plain(e.status, { ok: false, error: e.code }); }
+    throw e;
+  }
+  if (!env.ORDERS_INTAKE) return plain(503, { ok: false, error: "not_configured" });
+  const text = new TextDecoder().decode(bytes);
+  if (url.pathname === "/intake/pending") return plain(200, { ok: true, ...(await listPending(env)) });
+  let body = null;
+  try { body = JSON.parse(text); } catch { body = null; }
+  const done = body && typeof body === "object" && !Array.isArray(body) ? await ack(env, body) : null;
+  if (!done) return plain(400, { ok: false, error: "bad_request" });
+  return plain(200, { ok: true, deleted: done });
+}
+
+
+// Box-only mail route. Same transport rules as the intake routes (no CORS, no Origin, signed, replay-safe)
+// with its own key (MAIL_PUBKEY) so the intake key cannot send mail and the mail key cannot read orders.
+// `env.MAIL_PUBKEY || ""` is passed explicitly: if MAIL_PUBKEY is unset there is no fallback to INTAKE_PUBKEY.
+async function handleMail(request, env, deps, url) {
+  const plain = (status, obj) => json(status, obj);
+  if (request.headers.get("origin")) return plain(403, { ok: false, error: "origin" });
+  if (request.method !== "POST") return plain(405, { ok: false, error: "method" });
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  if (await rateLimited(env, "/mail:" + rateKeyIp(ip), deps.now())) return plain(429, { ok: false, error: "rate" });
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length > MAX_MAIL_BODY) return plain(413, { ok: false, error: "too_large" });
+  try { await verifyIntakeAuth(request, url.pathname, bytes, env, deps.now(), env.MAIL_PUBKEY || ""); }
+  catch (e) {
+    if (e instanceof AuthError) { console.warn("mail_auth_refused code=" + e.code); return plain(e.status, { ok: false, error: e.code }); }
+    throw e;
+  }
+  let body = null;
+  try { body = JSON.parse(new TextDecoder().decode(bytes)); } catch { body = null; }
+  try {
+    const r = await sendTemplatedMail(env, body);
+    return plain(200, { ok: true, kind: r.kind, message_id: r.messageId });
+  } catch (e) {
+    if (e instanceof MailError) return plain(e.status, { ok: false, error: e.code });
+    throw e;
+  }
+}
 
 export async function handle(request, env, deps) {
   const url = new URL(request.url);
+  // Dust Sweeper full scan: read-only RPC proxy with its own origins, limits and errors (src/scan-proxy.js).
+  if (url.pathname === SCAN_PATH) {
+    try { return await handleScan(request, env, deps, rateKeyIp); }
+    catch { return json(500, { ok: false, error: "internal" }); }
+  }
+  if (url.pathname === "/mail/send") {
+    try { return await handleMail(request, env, deps, url); }
+    catch { return json(500, { ok: false, error: "internal" }); }
+  }
+  if (Object.prototype.hasOwnProperty.call(INTAKE_ROUTES, url.pathname)) {
+    try { return await handleIntake(request, env, deps, url); }
+    catch { return json(500, { ok: false, error: "internal" }); }
+  }
   const origin = request.headers.get("origin") || "";
   const ch = cors(env, origin);
   try {
@@ -428,6 +511,8 @@ export async function handle(request, env, deps) {
     if (url.pathname === "/health" && request.method === "GET") return json(200, { ok: true }, ch);
     if (request.method !== "POST" || !ROUTES.has(url.pathname)) throw new HttpError(404, "not_found", "Not found.");
     if (origin !== allowedOrigin(env)) throw new HttpError(403, "origin", "Orders are accepted from the checkout page only.");
+    // Tool requests: same origin, size, rate and Turnstile rules, but no signing key and nothing the poller reads.
+    if (url.pathname === "/request") return await handleToolRequest(request, env, deps, ch);
     try { await importSigningKey(env.ORDER_SIGNING_JWK); }
     catch { throw new HttpError(503, "not_configured", "Online checkout is not available right now."); }
     const ip = request.headers.get("cf-connecting-ip") || "unknown";
@@ -458,6 +543,7 @@ export async function handle(request, env, deps) {
           "New Contract Check Custom request. No payment yet: scope it and send a quote.\n" +
           "Import with: python3 -m solwhale_pay import-order < this-email.txt\n\n" + ccText(r) + "\n\n" + block + "\n",
           id + "." + (await tag(env.ORDER_SIGNING_JWK, id)));
+        await putPending(env, id, block + "\n");
         return json(200, { ok: true, order_id: id, state: "submitted", product: { id: t.product, name: t.name, usdc_from: t.usdc } }, ch);
       }
       const o = await solanaPayment({ productId: t.product, productName: t.name, usdc: t.usdc, currency: body.currency,
@@ -468,13 +554,13 @@ export async function handle(request, env, deps) {
     }
 
     if (url.pathname === "/contract-check/accept") {
-      if (body.accept_disclaimer !== true) throw new HttpError(400, "accept_disclaimer", "Please tick the box to accept: quick security review; not a full audit; no guarantee that the code is safe.");
+      if (body.accept_disclaimer !== true) throw new HttpError(400, "accept_disclaimer", "Please tick the box to confirm you have read: " + CC_DISCLAIMER);
       const q = await verifyQuote(body.quote, env, Math.floor(deps.now() / 1000));
       const t = CC_TIERS.custom;
       const o = await solanaPayment({ productId: t.product, productName: t.name, usdc: q.u, currency: body.currency,
         target: null, email: "-", orderId: q.o, sessionSeconds: CC_SESSION_SECONDS, maxLamports: CC_MAX_SOL_LAMPORTS }, env, deps);
       o.fields.email = null;   // the poller already holds the contact for this request
-      await sendOrderMail(env, deps, o.fields, null, "Custom quote accepted online (quote valid until " + new Date(q.x * 1000).toISOString() + ").");
+      await sendOrderMail(env, deps, o.fields, null, "Custom quote accepted online (quote valid until " + new Date(q.x * 1000).toISOString() + ").", "accept");
       return json(200, { ...(await withTokens(env, o.public, t.product, q.u)), refund_terms: CC_REFUND_TERMS }, ch);
     }
 
@@ -508,6 +594,28 @@ export function validTx(chain, tx) {
   if (chain === "solana") return /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(tx);
   if (EVM_CHAINS_FOR_TX.includes(chain)) return /^0x[0-9a-f]{64}$/.test(tx);
   return false;
+}
+
+async function handleToolRequest(request, env, deps, ch) {
+  if (!env.REQUEST_TO) throw new HttpError(503, "not_configured", "Tool requests are not open online yet. Please email hello@solwhalelabs.com.");
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  if (await rateLimited(env, "/request:" + rateKeyIp(ip), deps.now()))
+    throw new HttpError(429, "rate", "Too many requests. Wait a few minutes and try again.");
+  const body = await readJson(request);
+  if (body.website) throw new HttpError(400, "bad_request", "Invalid request.");   // honeypot field
+  await turnstileCheck(env, deps.fetch, body.turnstile_token, ip);
+  let r;
+  try { r = validateToolRequest(body); }
+  catch (e) { if (e instanceof RequestError) throw new HttpError(400, e.field, e.message); throw e; }
+  const id = "req-" + Array.from(deps.randomBytes(6), (b) => b.toString(16).padStart(2, "0")).join("");
+  try {
+    await deps.sendIntake({ from: env.INTAKE_FROM, to: env.REQUEST_TO, raw: mime({ from: env.INTAKE_FROM, to: env.REQUEST_TO,
+      subject: "Tool request: " + r.tool_name.slice(0, 60), text: requestText(r, deps.now()),
+      messageId: "<" + id + "@" + String(env.INTAKE_FROM).split("@")[1] + ">", date: new Date(deps.now()) }) });
+  } catch {
+    throw new HttpError(502, "intake", "Your request could not be sent. Please try again, or email hello@solwhalelabs.com.");
+  }
+  return json(200, { ok: true }, ch);
 }
 
 // Chains accepted by /order/tx. Base is only usable when EVM_ENABLED=1 (checked in the route).

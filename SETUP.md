@@ -10,15 +10,14 @@ is on (MX `route1/2/3.mx.cloudflare.net`, SPF includes `_spf.mx.cloudflare.net`)
 ## 1. Verify the inbox that receives orders
 
 1. Cloudflare dashboard -> select **solwhalelabs.com** -> **Email** -> **Email Routing** -> **Destination addresses**.
-2. **Add destination address**: the bot inbox address the team gives you.
-3. Cloudflare emails a verification link to that inbox. The bot reads it and passes the link to you; open it
-   (or ask the team to confirm it is verified). The address must show **Verified**.
+2. **Add destination address**: enter the bot inbox address (never a personal email address).
+3. Cloudflare emails a verification link to that inbox. The bot reads it and passes the link to you; open it.
+   The address must show **Verified**.
 
 ## 2. Put the address in `wrangler.toml`
 
 Replace both `REPLACE_WITH_VERIFIED_DESTINATION_ADDRESS` values (`INTAKE_TO` and
-`send_email.destination_address`) with that same verified address. It must be the bot inbox the
-team gives you, never a personal email address. Free plan: Workers
+`send_email.destination_address`) with that same verified address: the bot inbox, never a personal email address. Free plan: Workers
 can only send to verified destination addresses, which is all this Worker needs.
 
 ## 3. Install and log in (on your own computer)
@@ -32,7 +31,7 @@ can only send to verified destination addresses, which is all this Worker needs.
     npx wrangler secret put ORDER_SIGNING_JWK < signing-key.private.jwk
     rm signing-key.private.jwk
 
-The script prints a **public** key (64 hex characters). Send that line to the team: it
+The script prints a **public** key (64 hex characters). Pass that line to the team: it
 goes into the poller as `SWP_ORDER_PUBKEY`. It is not a secret. Never send the `.private.jwk` file
 to anyone; after `secret put` it is not needed (if lost, make a new key and repeat this step).
 
@@ -61,15 +60,15 @@ Check: `curl https://api.solwhalelabs.com/health` returns `{"ok":true}`.
   `TURNSTILE_SECRET is not set` once per isolate. The 10 requests per minute per IP limit stays and
   runs before the check. A missing, expired or failed token gets HTTP 400 with `"error": "turnstile"`
   and a plain message; if Cloudflare's siteverify cannot be reached the order is refused (fail closed).
-  Whoever holds Cloudflare access does this, **in this order** (so no real order is ever refused):
+  The person who holds the Cloudflare login does this, **in this order** (so no real order is ever refused):
   1. Dashboard -> **Turnstile** -> **Add widget**. Hostnames: `solwhalelabs.com`. Mode: Managed.
      Copy the **site key** (starts with `0x`; it is public) and the **secret key**.
-  2. Give the site key to the team. It goes into two config files, `turnstile_sitekey` in
+  2. Pass the site key to the team. It goes into two config files, `turnstile_sitekey` in
      `solwhale-watch-pay/config.json` and in `contract-check/config.json`. Until a real key
      is there the pages show no widget (the placeholder `REPLACE_WITH_TURNSTILE_SITEKEY` is ignored).
      Publish those pages.
   3. Only after the widget shows on both pages, store the secret (it is never written to any file or
-     repo, and never sent to the team):
+     repo, and never sent to anyone):
 
          npx wrangler secret put TURNSTILE_SECRET
 
@@ -91,6 +90,25 @@ Check: `curl https://api.solwhalelabs.com/health` returns `{"ok":true}`.
   (`SWP_EVM_ENABLED=1`, see solwhale-watch-pay `docs/EVM-BASE.md`), then this variable, then the checkout page's
   `evm.enabled` in its `config.json`. Turning it off again is the reverse; open Base orders still settle while the
   poller has it on.
+
+
+## 6. Customer mail from support@ (Email Sending)
+
+Needs Workers Paid and Email Sending enabled for `solwhalelabs.com` (`npx wrangler email sending list`
+shows `enabled yes`). Add to `wrangler.toml` (this file is not tracked) next to `ORDER_EMAIL`:
+
+    [[send_email]]
+    name = "EMAIL"
+    allowed_sender_addresses = ["support@solwhalelabs.com"]   # sender locked; recipients unrestricted
+
+and one new public var in `[vars]`:
+
+    MAIL_PUBKEY = "<64 hex characters printed by: python3 -m solwhale_pay mail-keygen <mail key file>>"
+
+`ORDER_EMAIL` (intake, locked to the intake inbox) is unchanged and must not be reused for customer mail.
+Until `MAIL_PUBKEY` is set, every `/mail/send` call is refused with 401. There is no fallback to
+`INTAKE_PUBKEY`, so the intake key cannot send mail. Keep the existing `SCAN_LIMITER` binding (required
+for `POST /rpc/scan`); do not deploy from a `wrangler.toml` that is missing it.
 
 ## Undo
 

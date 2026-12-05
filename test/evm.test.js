@@ -33,7 +33,7 @@ test("Base is refused unless EVM_ENABLED=1", async () => {
     const r = await call(post("/order", base()), e);
     assert.equal(r.res.status, 400); assert.equal(r.j.error, "chain"); assert.equal(r.d.sent.length, 0);
   }
-  const first = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }));
+  const first = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
   const r = await call(post("/order/tx", { order_id: first.j.order_id, chain: "base", tx: "0x" + "a".repeat(64), tx_token: first.j.tx_token }));
   assert.equal(r.res.status, 400); assert.equal(r.j.error, "chain"); assert.equal(r.d.sent.length, 0);
 });

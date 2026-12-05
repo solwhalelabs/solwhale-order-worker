@@ -49,7 +49,7 @@ test("USDC order: locked amount, server reference and memo, email only in the in
   assert.ok(!JSON.stringify(j).includes("buyer.one"), "email never in the response");
   assert.ok(!j.solana_pay_url.includes("buyer"), "email never in the link");
   assert.equal(j.solana_pay_url, solanaPayUrl({ recipient: SALES_SOL, amount: "5", splToken: SOLANA_USDC_MINT,
-    reference: j.reference, label: "SolWhale Labs", message: "Wallet intelligence report", memo: j.order_id }));
+    reference: j.reference, label: "SolWhale Labs", message: "Wallet report", memo: j.order_id }));
   assert.equal(d.sent.length, 1);
   const raw = textOf(d.sent[0].raw);
   assert.ok(!/^Subject:.*buyer/m.test(d.sent[0].raw), "email not in the subject");
@@ -73,7 +73,7 @@ test("SOL orders are refused until checkout in SOL is available again", async ()
   assert.match(j.message, /Pay in USDC/);
   assert.equal(d.sent.length, 0);
   assert.equal(d.fetch ? d.fetch.calls.length : 0, 0);
-  const usdc = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }));
+  const usdc = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
   assert.equal(usdc.res.status, 200);
   assert.equal(usdc.j.currency, "USDC");
 });
@@ -83,15 +83,15 @@ test("validation: product, currency, target, email, chain", async () => {
     [{ product: "free_report", currency: "USDC", email: BUYER }, "product"],
     [{ product: "bundle_5", currency: "USDC", email: BUYER }, "product"],
     [{ product: "__proto__", currency: "USDC", email: BUYER }, "product"],
-    [{ product: "wallet_report", currency: "BTC", email: BUYER }, "currency"],
+    [{ product: "alerts_30d", currency: "BTC", email: BUYER }, "currency"],
     [{ product: "wallet_report", currency: "USDC", email: BUYER }, "target"],
     [{ product: "wallet_report", currency: "USDC", target: "0OIl" + WALLET.slice(4), email: BUYER }, "target"],
     [{ product: "wallet_report", currency: "USDC", target: WALLET.slice(0, 30), email: BUYER }, "target"],
     [{ product: "wallet_report", currency: "USDC", target: SALES_SOL, email: BUYER }, "target"],
-    [{ product: "wallet_report", currency: "USDC", target: WALLET, email: "not-an-email" }, "email"],
-    [{ product: "wallet_report", currency: "USDC", target: WALLET, email: "a@b.c\r\nBcc: x@y.z" }, "email"],
-    [{ product: "wallet_report", currency: "USDC", target: WALLET, email: "x".repeat(60) + "@example.com" }, "email"],
-    [{ product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER, chain: "bitcoin" }, "chain"],
+    [{ product: "alerts_30d", currency: "USDC", email: "not-an-email" }, "email"],
+    [{ product: "alerts_30d", currency: "USDC", email: "a@b.c\r\nBcc: x@y.z" }, "email"],
+    [{ product: "alerts_30d", currency: "USDC", email: "x".repeat(60) + "@example.com" }, "email"],
+    [{ product: "alerts_30d", currency: "USDC", email: BUYER, chain: "bitcoin" }, "chain"],
   ];
   for (const [body, code] of cases) {
     _resetMemoryLimiter();
@@ -99,10 +99,10 @@ test("validation: product, currency, target, email, chain", async () => {
     assert.equal(res.status, 400, JSON.stringify(body)); assert.equal(j.error, code, JSON.stringify(body));
     assert.equal(d.sent.length, 0);
   }
-  const ok = await call(post("/order", { product: "wallet_report", currency: "USDC", email: BUYER, target: WALLET }));
+  const ok = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, target: WALLET }));
   assert.equal(ok.res.status, 200);
-  assert.equal(blockOf(ok.d.sent[0].raw).fields.target, WALLET);
-  assert.equal(ok.j.amount, "5");
+  assert.equal(blockOf(ok.d.sent[0].raw).fields.target, "-", "target dropped for products without one");
+  assert.equal(ok.j.amount, "9");
 });
 
 test("bundle_5 is not offered online", async () => {
@@ -113,17 +113,9 @@ test("bundle_5 is not offered online", async () => {
   assert.equal(d.sent.length, 0);
 });
 
-test("alerts_30d is not offered online", async () => {
-  const { res, j, d } = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
-  assert.equal(res.status, 400);
-  assert.equal(j.error, "product");
-  assert.match(j.message || "", /not available to order online/i);
-  assert.equal(d.sent.length, 0);
-});
-
 test("CORS and origin: only https://solwhalelabs.com", async () => {
   for (const origin of [null, "https://evil.example", "http://solwhalelabs.com", "https://solwhalelabs.github.io"]) {
-    const { res, j } = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }, { origin }));
+    const { res, j } = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }, { origin }));
     assert.equal(res.status, 403); assert.equal(j.error, "origin");
     assert.equal(res.headers.get("access-control-allow-origin"), null);
   }
@@ -139,11 +131,11 @@ test("CORS and origin: only https://solwhalelabs.com", async () => {
 });
 
 test("not configured without a signing key; bad content type; honeypot; size", async () => {
-  let r = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }), env({ ORDER_SIGNING_JWK: "" }));
+  let r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), env({ ORDER_SIGNING_JWK: "" }));
   assert.equal(r.res.status, 503);
   r = await call(post("/order", "product=bundle_5", { ct: "application/x-www-form-urlencoded" }));
   assert.equal(r.res.status, 415);
-  r = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER, website: "http://spam" }));
+  r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER, website: "http://spam" }));
   assert.equal(r.res.status, 400); assert.equal(r.d.sent.length, 0);
   r = await call(post("/order", JSON.stringify({ product: "alerts_30d", pad: "x".repeat(20000) })));
   assert.equal(r.res.status, 413);
@@ -153,19 +145,19 @@ test("not configured without a signing key; bad content type; honeypot; size", a
 
 test("intake failure returns 502 and no order", async () => {
   const d = deps({ sendIntake: async () => { throw new Error("binding down"); } });
-  const { res, j } = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }), env(), d);
+  const { res, j } = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), env(), d);
   assert.equal(res.status, 502); assert.equal(j.order_id, undefined);
 });
 
 test("rate limiting: fallback per IP, and the Workers binding when bound", async () => {
   const e = env({ FALLBACK_RATE_MAX: "3" });
   const d = deps();
-  for (let i = 0; i < 3; i++) assert.equal((await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }), e, d)).res.status, 200);
-  assert.equal((await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }), e, d)).res.status, 429);
-  assert.equal((await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }, { ip: "198.51.100.1" }), e, d)).res.status, 200);
+  for (let i = 0; i < 3; i++) assert.equal((await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), e, d)).res.status, 200);
+  assert.equal((await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), e, d)).res.status, 429);
+  assert.equal((await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }, { ip: "198.51.100.1" }), e, d)).res.status, 200);
   const keys = [];
   const bound = env({ ORDER_LIMITER: { limit: async ({ key }) => { keys.push(key); return { success: false }; } } });
-  const r = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }), bound);
+  const r = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }), bound);
   assert.equal(r.res.status, 429); assert.deepEqual(keys, ["/order:203.0.113.7"]);
 });
 
@@ -196,7 +188,7 @@ test("rate limiting: IPv6 counts per /64, IPv4 per address", async () => {
 });
 
 test("/order/tx needs the order's tx_token and a valid signature", async () => {
-  const first = await call(post("/order", { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER }));
+  const first = await call(post("/order", { product: "alerts_30d", currency: "USDC", email: BUYER }));
   const sig = "5".repeat(88);
   let r = await call(post("/order/tx", { order_id: first.j.order_id, chain: "solana", tx: sig, tx_token: "0".repeat(32) }));
   assert.equal(r.res.status, 403); assert.equal(r.d.sent.length, 0);

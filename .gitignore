@@ -7,3 +7,6 @@ dist/
 
 # Local Cloudflare Worker config (may contain inbox and secrets)
 wrangler.toml
+
+# also ignore a local symlink of that name
+node_modules

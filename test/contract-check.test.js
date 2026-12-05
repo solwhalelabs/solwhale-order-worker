@@ -17,14 +17,18 @@ function ccBlock(text) {
 }
 
 test("policy: Contract Check terms, never the Watch refund text", () => {
-  assert.equal(CC_DISCLAIMER, "Quick security review; not a full audit; no guarantee that the code is safe.");
+  assert.equal(CC_DISCLAIMER, "Prepared by SolWhale Labs with AI-assisted review. We are not an independent audit firm.");
   const all = CC_REFUND_TERMS.join(" ");
-  for (const line of ["Full refund if we decline, or if you cancel before we start.",
-    "Full refund if delivery is more than 2 days late, including after a late delivery.",
-    "No refund once the report is delivered on time.",
-    "Overpayments: the excess is refunded on request, otherwise credited toward a later review.",
-    "One free re-check of the listed findings if a fix commit arrives within 14 days of delivery.",
-    "Questions or refunds: support@solwhalelabs.com."]) assert.ok(CC_REFUND_TERMS.includes(line), line);
+  assert.deepEqual([...CC_REFUND_TERMS], [
+    "If your Contract Check isn't delivered within its stated time (48 hours for Quick, 3–4 days for Standard, from on-chain confirmation), we deliver it or credit you for a future Contract Check. Refund requests are reviewed case by case at support@solwhalelabs.com. Paid after your order expired? Send us the transaction ID and we will match it.",
+    "Re-check included: one re-check if a fix commit arrives within 14 days.",
+    CC_DISCLAIMER]);
+  assert.ok(!/not a full audit|no guarantee/i.test(all), "nothing leads with no guarantee / not a full audit");
+  assert.ok(!/24 hours/.test(all), "Contract Check uses its own times, not the reports' 24-hour line");
+  assert.ok(all.includes("48 hours for Quick, 3–4 days for Standard"), "own stated times");
+  assert.ok(!/full refund/i.test(all), "no full-refund promise");
+  assert.ok(!/days late/i.test(all), "no late-delivery refund promise");
+  assert.ok(!/\bfree\b/i.test(all), "no 'free' in the terms");
   assert.ok(!/no cash refunds/i.test(all)); assert.ok(!/overpayments are credited/i.test(all));
   assert.deepEqual(Object.fromEntries(Object.entries(CC_TIERS).map(([k, v]) => [k, v.usdc])), { quick: "49.00", standard: "149.00", custom: "299.00" });
 });

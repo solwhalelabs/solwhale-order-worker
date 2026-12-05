@@ -16,10 +16,10 @@ export const SOL_DECIMALS = 9;
 
 // id -> { name, usdc (exact decimal string), target: "wallet" | "token" | null }
 export const PRODUCTS = Object.freeze({
-  wallet_report: Object.freeze({ name: "Wallet intelligence report", usdc: "5.00", target: "wallet" }),
-  token_report: Object.freeze({ name: "Token due-diligence report", usdc: "3.00", target: "token" }),
+  wallet_report: Object.freeze({ name: "Wallet report", usdc: "5.00", target: "wallet" }),
+  token_report: Object.freeze({ name: "Token report", usdc: "3.00", target: "token" }),
   bundle_5: Object.freeze({ name: "5 report credits", usdc: "12.00", target: null, online: false }),
-  alerts_30d: Object.freeze({ name: "30 days of whale alerts", usdc: "9.00", target: null, online: false }),
+  alerts_30d: Object.freeze({ name: "30 days of whale alerts", usdc: "9.00", target: null }),
 });
 
 export const ORDER_TTL_SECONDS = 24 * 3600;      // same as the poller's order_ttl_minutes (1440)
@@ -36,16 +36,11 @@ export const DEFAULT_ALLOWED_ORIGIN = "https://solwhalelabs.com";
 export const ORDER_ID_RE = /^SWP-[A-Z0-9]{8}$/;
 
 // ---- Contract Check (separate products, separate policy; never the Watch refund text) ----
-export const CC_DISCLAIMER = "Quick security review; not a full audit; no guarantee that the code is safe.";
-export const CC_REFUND_TERMS = Object.freeze([
-  CC_DISCLAIMER,
-  "Full refund if we decline, or if you cancel before we start.",
-  "Full refund if delivery is more than 2 days late, including after a late delivery.",
-  "No refund once the report is delivered on time.",
-  "Overpayments: the excess is refunded on request, otherwise credited toward a later review.",
-  "One free re-check of the listed findings if a fix commit arrives within 14 days of delivery.",
-  "Questions or refunds: support@solwhalelabs.com.",
-]);
+export const CC_DISCLAIMER = "Prepared by SolWhale Labs with AI-assisted review. We are not an independent audit firm.";
+// CEO-approved Contract Check refund policy (29 Nov 2026, own delivery times), the only refund wording the Worker returns.
+export const CC_REFUND_POLICY = "If your Contract Check isn't delivered within its stated time (48 hours for Quick, 3–4 days for Standard, from on-chain confirmation), we deliver it or credit you for a future Contract Check. Refund requests are reviewed case by case at support@solwhalelabs.com. Paid after your order expired? Send us the transaction ID and we will match it.";
+export const CC_RECHECK = "Re-check included: one re-check if a fix commit arrives within 14 days.";
+export const CC_REFUND_TERMS = Object.freeze([CC_REFUND_POLICY, CC_RECHECK, CC_DISCLAIMER]);
 // tier -> product id used in the order block and the poller config (config/contract_check.json)
 export const CC_TIERS = Object.freeze({
   quick: Object.freeze({ product: "cc_quick", name: "Contract Check Quick", usdc: "49.00", quoted: false }),

@@ -7,7 +7,8 @@ import { env, deps, post, call, priceFetch, T0 } from "./helpers.js";
 // The secret below is a test-only placeholder, not a real Cloudflare secret.
 const SECRET = "test-only-turnstile-secret";
 const BUYER = "buyer.one+swl@example.com";
-const ORDER = { product: "alerts_30d", currency: "USDC", email: BUYER };
+const WALLET = "CDf6xGYwXewzHHypf9ptYW95UR3EFoz3VWR83nwaZN4f";
+const ORDER = { product: "wallet_report", currency: "USDC", target: WALLET, email: BUYER };
 const CC = { repo_or_address: "https://github.com/example/vault", tier: "quick", contact_email: "dev@example.org", accept_disclaimer: true, currency: "USDC" };
 beforeEach(() => { _resetMemoryLimiter(); _resetTurnstileWarning(); });
 
